@@ -1,0 +1,10 @@
+# Зависимости учебного модуля «Численные методы в Jupyter».
+# Указаны минимальные версии.
+numpy>=2.0
+scipy>=1.13
+sympy>=1.12
+matplotlib>=3.8
+pandas>=2.2
+jupyter>=1.0
+ipywidgets>=8.1
+pytest>=8.0
