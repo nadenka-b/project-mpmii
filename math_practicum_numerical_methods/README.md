@@ -21,16 +21,19 @@ math_practicum_numerical_methods/
 ├── README.md            # этот файл
 ├── requirements.txt     # зависимости
 ├── pytest.ini           # настройки pytest
+├── conftest.py          # общие настройки тестов (графики строятся без окон)
 ├── src/
 │   ├── __init__.py
 │   ├── algorithms.py    # методы бисекции, Ньютона, трапеций и Симпсона
-│   └── tasks.py         # генератор заданий и проверка ответов
+│   ├── tasks.py         # генератор заданий и проверка ответов
+│   └── plots.py         # статические графики и интерактивные виджеты
 └── tests/
-    └── test_basic.py    # тесты методов, генератора и проверки ответов
+    ├── test_basic.py    # тесты методов, генератора и проверки ответов
+    └── test_plots.py    # тесты визуализаций
 ```
 
 Модуль находится в разработке: учебный ноутбук `practicum.ipynb`
-и визуализация `src/plots.py` добавляются по мере готовности.
+добавляется по мере готовности.
 
 ## Установка
 
@@ -70,3 +73,38 @@ print(feedback(1.3247, task))    # комментарий к ответу сту
 `generate_variants(n, seed, task_type)` возвращает `n` различных вариантов.
 Функция `check_answer` сравнивает числа с допуском, формулы — символьно
 через SymPy, номер варианта — как строку.
+
+## Визуализация
+
+Функции `src/plots.py` возвращают объект `Figure`; в ноутбуке он отображается,
+если стоит последним выражением ячейки. Перед использованием выполните
+магическую команду `%matplotlib inline`.
+
+```python
+import math
+
+from src.algorithms import solve_bisection, solve_newton
+from src.plots import interactive_integral, plot_convergence
+
+def f(x):                                          # уравнение f(x) = 0
+    return x ** 3 - x - 2
+
+
+def df(x):                                         # его производная
+    return 3 * x ** 2 - 1
+
+
+history_bisection, history_newton = [], []
+root = solve_newton(f, df, 1.0, tol=1e-8, history=history_newton)
+solve_bisection(f, 1, 2, tol=1e-8, history=history_bisection)
+plot_convergence({"Метод бисекции": history_bisection, "Метод Ньютона": history_newton}, root)
+```
+
+Интерактивные функции `interactive_integral` и `interactive_newton` возвращают
+виджет `ipywidgets`: число отрезков, формулу интегрирования или начальное
+приближение выбирают ползунками, график обновляется сразу. Оставьте вызов
+последним выражением ячейки.
+
+```python
+interactive_integral(math.exp, 0, 1, n_max=40, exact=math.e - 1)
+```
