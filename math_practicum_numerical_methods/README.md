@@ -23,13 +23,14 @@ math_practicum_numerical_methods/
 ├── pytest.ini           # настройки pytest
 ├── src/
 │   ├── __init__.py
-│   └── algorithms.py    # методы бисекции, Ньютона, трапеций и Симпсона
+│   ├── algorithms.py    # методы бисекции, Ньютона, трапеций и Симпсона
+│   └── tasks.py         # генератор заданий и проверка ответов
 └── tests/
-    └── test_basic.py    # тесты численных методов
+    └── test_basic.py    # тесты методов, генератора и проверки ответов
 ```
 
-Модуль находится в разработке: учебный ноутбук `practicum.ipynb`, генератор
-заданий `src/tasks.py` и визуализация `src/plots.py` добавляются по мере готовности.
+Модуль находится в разработке: учебный ноутбук `practicum.ipynb`
+и визуализация `src/plots.py` добавляются по мере готовности.
 
 ## Установка
 
@@ -46,3 +47,26 @@ pip install -r requirements.txt
 ```
 pytest tests/
 ```
+
+## Автоматическая генерация заданий
+
+Каждое задание составляется по числу-семени (seed): одно и то же семя всегда
+даёт один и тот же вариант, поэтому seed можно брать равным номеру студента
+в списке группы.
+
+```python
+from src.tasks import TASK_TYPES, feedback, generate_task
+
+task = generate_task(seed=17, task_type="root_bisection")
+print(task["condition"])         # условие
+print(task["hint"])              # подсказка
+print(feedback(1.3247, task))    # комментарий к ответу студента
+```
+
+Типы заданий (`TASK_TYPES`): `root_bisection`, `root_newton`,
+`bisection_iterations`, `integral_trapezoid`, `integral_simpson`,
+`newton_formula`, `theory`.
+
+`generate_variants(n, seed, task_type)` возвращает `n` различных вариантов.
+Функция `check_answer` сравнивает числа с допуском, формулы — символьно
+через SymPy, номер варианта — как строку.

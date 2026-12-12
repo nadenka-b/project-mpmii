@@ -1,4 +1,5 @@
-"""Тесты численных методов из src/algorithms.py.
+"""Тесты кода из src/: численных методов (algorithms.py), генератора заданий и
+проверки ответов (tasks.py).
 
 Запуск из папки модуля ``math_practicum_numerical_methods``::
 
@@ -11,14 +12,18 @@
 import math
 
 import pytest
+import sympy as sp
 from scipy import integrate, optimize
 
+from src import tasks
 from src.algorithms import (
+    bisection_iterations,
     integrate_simpson,
     integrate_trapezoid,
     solve_bisection,
     solve_newton,
 )
+from src.tasks import TASK_TYPES, check_answer, feedback, generate_task, generate_variants
 
 SQRT2 = math.sqrt(2)
 EXP_MINUS_1 = math.e - 1                   # интеграл от e^x по отрезку [0, 1]
@@ -74,6 +79,33 @@ class TestBisection:
         history = []
         solve_bisection(parabola, 1, 2, tol=1e-8, history=history)
         assert all(abs(row["x"] - SQRT2) <= row["err_est"] for row in history)
+
+    @pytest.mark.parametrize(
+        "a, b, tol, expected",
+        [
+            (1, 2, 1e-3, 10),           # log2(1000) ≈ 9.97
+            (0, 1, 2 ** -10, 10),       # отношение длины к точности — точная степень двойки
+            (2, 5, 1e-6, 22),           # log2(3 000 000) ≈ 21.5
+            (0, 0.05, 0.1, 1),          # отрезок уже короче точности
+            (1, 1, 0.1, 1),             # вырожденный отрезок
+        ],
+    )
+    def test_iteration_count_formula(self, a, b, tol, expected):
+        assert bisection_iterations(a, b, tol) == expected
+        assert bisection_iterations(b, a, tol) == expected
+
+    @pytest.mark.parametrize("tol", [0.1, 0.01, 1e-3, 1e-6, 2 ** -20])
+    def test_iteration_count_matches_actual_run(self, tol):
+        # Корень sqrt(2) иррациональный, поэтому середины отрезков в него не попадают
+        # и метод останавливается ровно там, где предсказывает формула.
+        for lo, hi in [(0, 2), (1, 2), (1.2, 1.8), (1.4, 1.5)]:
+            history = []
+            solve_bisection(parabola, lo, hi, tol=tol, history=history)
+            assert len(history) == bisection_iterations(lo, hi, tol)
+
+    def test_iteration_count_rejects_bad_tolerance(self):
+        with pytest.raises(ValueError):
+            bisection_iterations(1, 2, 0)
 
 
 class TestNewton:
@@ -194,3 +226,224 @@ class TestAgainstScipy:
         reference, _ = integrate.quad(f, 0, 1)
         assert abs(integrate_trapezoid(f, 0, 1, 1000) - reference) < 1e-6
         assert abs(integrate_simpson(f, 0, 1, 100) - reference) < 1e-9
+
+
+def _as_function(polynomial):
+    return sp.lambdify(tasks.X, polynomial, "numpy")
+
+
+NEWTON_G = tasks.X - (tasks.X ** 3 - 2 * tasks.X - 5) / (3 * tasks.X ** 2 - 2)
+
+
+class TestTaskGenerator:
+    """Генератор заданий: воспроизводимость по семени и корректность ответов."""
+
+    REQUIRED_KEYS = {"type", "condition", "answer", "tol", "hint", "solution", "params"}
+
+    @pytest.mark.parametrize("task_type", TASK_TYPES)
+    def test_same_seed_gives_same_task(self, task_type):
+        assert generate_task(42, task_type) == generate_task(42, task_type)
+
+    @pytest.mark.parametrize("task_type", TASK_TYPES)
+    def test_task_has_all_fields_filled(self, task_type):
+        for seed in range(10):
+            task = generate_task(seed, task_type)
+            assert set(task) == self.REQUIRED_KEYS
+            assert task["type"] == task_type
+            assert task["condition"].strip() and task["hint"].strip() and task["solution"].strip()
+            assert task["tol"] >= 0
+
+    @pytest.mark.parametrize(
+        "task_type", [task_type for task_type in TASK_TYPES if task_type != "theory"]
+    )
+    def test_different_seeds_give_different_tasks(self, task_type):
+        conditions = {generate_task(seed, task_type)["condition"] for seed in range(50)}
+        assert len(conditions) == 50
+
+    @pytest.mark.parametrize("task_type", ["root_bisection", "root_newton"])
+    def test_root_task_is_solvable_by_its_method(self, task_type):
+        # Студент, решивший задачу названным в ней методом с указанной точностью,
+        # должен пройти проверку.
+        for seed in range(15):
+            task = generate_task(seed, task_type)
+            p = task["params"]
+            f = _as_function(p["polynomial"])
+            if task_type == "root_bisection":
+                found = solve_bisection(f, p["a"], p["b"], tol=p["eps"])
+            else:
+                df = _as_function(sp.diff(p["polynomial"], tasks.X))
+                found = solve_newton(f, df, p["x0"], tol=p["eps"])
+            assert check_answer(found, task["answer"], task["tol"])
+            assert task["answer"] == pytest.approx(optimize.brentq(f, p["a"], p["b"]), abs=1e-12)
+            assert p["a"] < task["answer"] < p["b"]
+
+    def test_iteration_count_matches_actual_iterations(self):
+        for seed in range(20):
+            task = generate_task(seed, "bisection_iterations")
+            p = task["params"]
+            history = []
+            f = _as_function(p["polynomial"])
+            solve_bisection(f, p["a"], p["b"], tol=p["eps"], history=history)
+            assert isinstance(task["answer"], int)
+            assert len(history) == task["answer"]
+
+    @pytest.mark.parametrize("task_type", ["integral_trapezoid", "integral_simpson"])
+    def test_integral_answer_is_the_value_of_the_formula(self, task_type):
+        formula = {
+            "integral_trapezoid": integrate_trapezoid,
+            "integral_simpson": integrate_simpson,
+        }
+        for seed in range(10):
+            task = generate_task(seed, task_type)
+            p = task["params"]
+            f = _as_function(p["polynomial"])
+            assert isinstance(task["answer"], float)
+            value = formula[task_type](f, p["a"], p["b"], p["n"])
+            assert check_answer(value, task["answer"], task["tol"])
+
+    @pytest.mark.parametrize("task_type", ["integral_trapezoid", "integral_simpson"])
+    def test_hand_computation_with_rounding_passes(self, task_type):
+        # Ручной счёт по таблице значений, округлённой до четырёх знаков, с итогом
+        # до трёх знаков должен засчитываться — допуск задачи это предусматривает.
+        for seed in range(10):
+            task = generate_task(seed, task_type)
+            p = task["params"]
+            f = _as_function(p["polynomial"])
+            a, b, n = p["a"], p["b"], p["n"]
+            h = (b - a) / n
+            y = [round(float(f(a + i * h)), 4) for i in range(n + 1)]
+            if task_type == "integral_trapezoid":
+                value = h / 2 * (y[0] + y[-1] + 2 * sum(y[1:-1]))
+            else:
+                value = h / 3 * (y[0] + y[-1] + 4 * sum(y[1:-1:2]) + 2 * sum(y[2:-1:2]))
+            assert check_answer(round(value, 3), task["answer"], task["tol"])
+
+    def test_newton_formula_answer_is_the_newton_function(self):
+        for seed in range(10):
+            task = generate_task(seed, "newton_formula")
+            polynomial = task["params"]["polynomial"]
+            expected = tasks.X - polynomial / sp.diff(polynomial, tasks.X)
+            assert task["answer"].free_symbols == {tasks.X}
+            assert sp.simplify(task["answer"] - expected) == 0
+
+    def test_theory_answer_points_to_the_correct_option(self):
+        for seed in range(40):
+            task = generate_task(seed, "theory")
+            options = task["params"]["options"]
+            assert len(set(options)) == 4
+            assert 1 <= int(task["answer"]) <= 4
+            chosen = options[int(task["answer"]) - 1]
+            # в списке вопросов верный ответ всегда записан первым
+            assert any(chosen == question["options"][0] for question in tasks._THEORY_QUESTIONS)
+
+    def test_variants_are_distinct_and_reproducible(self):
+        for task_type in TASK_TYPES:
+            variants = generate_variants(6, 2026, task_type)
+            assert len({variant["condition"] for variant in variants}) == 6
+            assert variants == generate_variants(6, 2026, task_type)
+            for variant in variants:      # каждый вариант воспроизводится по своему семени
+                single = generate_task(variant["seed"], task_type)
+                assert single == {key: variant[key] for key in single}
+
+    def test_variants_skip_repeated_conditions(self, monkeypatch):
+        # Искусственный генератор с всего тремя разными условиями.
+        def few_tasks(seed, task_type="root_bisection"):
+            condition = f"Задача {seed % 3}"
+            return {"type": task_type, "condition": condition}
+
+        monkeypatch.setattr(tasks, "generate_task", few_tasks)
+        variants = tasks.generate_variants(3, 1, "root_bisection")
+        conditions = sorted(variant["condition"] for variant in variants)
+        assert conditions == ["Задача 0", "Задача 1", "Задача 2"]
+        with pytest.raises(ValueError):               # четырёх разных условий не существует
+            tasks.generate_variants(4, 1, "root_bisection")
+
+    def test_unknown_task_type_raises(self):
+        with pytest.raises(ValueError, match="Неизвестный тип задания"):
+            generate_task(1, "quadratic_formula")
+        with pytest.raises(ValueError, match="Неизвестный тип задания"):
+            generate_variants(3, 1, "quadratic_formula")
+
+    @pytest.mark.parametrize("n", [0, -2, 2.5])
+    def test_number_of_variants_must_be_natural(self, n):
+        with pytest.raises(ValueError, match="натуральным"):
+            generate_variants(n, 1)
+
+
+class TestCheckAnswer:
+    """Проверка ответов: числа с допуском, символьные выражения, выбор варианта."""
+
+    def test_numbers_are_compared_with_tolerance(self):
+        assert check_answer(1.32472, 1.3247179, tol=1e-3)
+        assert not check_answer(1.326, 1.3247179, tol=1e-3)
+        assert check_answer(10, 10.0000001)             # допуск по умолчанию — 1e-6
+        assert not check_answer(10, 10.01, tol=1e-6)
+
+    def test_comma_is_accepted_as_decimal_separator(self):
+        assert check_answer("1,3247", 1.32472, tol=1e-3)
+
+    @pytest.mark.parametrize("wrong", ["abc", "", None, [1.5], True, "nan", "inf", float("nan")])
+    def test_non_numeric_answer_is_wrong_but_not_an_error(self, wrong):
+        assert not check_answer(wrong, 1.5)
+
+    def test_boolean_is_not_a_number(self):
+        assert not check_answer(True, 1.0)
+        assert not check_answer(False, 0.0)
+
+    def test_integer_answer_requires_exact_match(self):
+        assert check_answer("12", 12, tol=0)
+        assert check_answer(12.0, 12, tol=0)
+        assert not check_answer(13, 12, tol=0)
+        assert not check_answer(12.5, 12, tol=0)
+
+    @pytest.mark.parametrize(
+        "expression",
+        [
+            "x - (x**3 - 2*x - 5)/(3*x**2 - 2)",       # запись по формуле
+            "x - (x^3 - 2x - 5)/(3x^2 - 2)",           # знак ^ и опущенный знак умножения
+            "(2*x**3 + 5)/(3*x**2 - 2)",               # приведено к общему знаменателю
+            "х - (х**3 - 2*х - 5)/(3*х**2 - 2)",       # русская «х» вместо латинской
+        ],
+    )
+    def test_symbolic_answer_accepts_equivalent_expressions(self, expression):
+        assert check_answer(expression, NEWTON_G)
+
+    @pytest.mark.parametrize(
+        "wrong",
+        [
+            "x",
+            "x - (x**3 - 2*x - 5)/(3*x**2 + 2)",       # ошибка в производной
+            "x - (x**3 - 2*x - 5)/(",                  # выражение не разбирается
+            "2",
+        ],
+    )
+    def test_symbolic_answer_rejects_wrong_expressions(self, wrong):
+        assert not check_answer(wrong, NEWTON_G)
+
+    def test_choice_answer_ignores_spaces_and_punctuation(self):
+        assert check_answer("2", "2")
+        assert check_answer(2, "2")
+        assert check_answer(" 2) ", "2")
+        assert not check_answer("3", "2")
+
+    def test_unsupported_reference_answer_raises(self):
+        with pytest.raises(TypeError):
+            check_answer(1, [1, 2])
+
+
+class TestFeedback:
+    """Комментарий к проверке объясняет вероятную ошибку."""
+
+    def test_correct_answer_is_approved(self):
+        task = generate_task(0, "root_bisection")
+        assert feedback(round(task["answer"], 6), task) == "Верно!"
+
+    def test_messages_point_to_the_likely_mistake(self):
+        task = generate_task(0, "root_bisection")
+        # близко к верному, но за пределами допуска
+        assert "допуск" in feedback(task["answer"] + 5 * task["tol"], task)
+        assert "Пересчитайте" in feedback(task["answer"] + 100, task)           # явная ошибка
+        assert "числом" in feedback("корень", task)                              # ответ не число
+        assert "номер варианта" in feedback("9", generate_task(0, "theory"))
+        assert "разобрать" in feedback("x - (", generate_task(0, "newton_formula"))
+        assert "производную" in feedback("x", generate_task(0, "newton_formula"))

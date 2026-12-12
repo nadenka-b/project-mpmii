@@ -23,6 +23,7 @@ import numpy as np
 
 __all__ = [
     "solve_bisection",
+    "bisection_iterations",
     "solve_newton",
     "integrate_trapezoid",
     "integrate_simpson",
@@ -112,6 +113,38 @@ def solve_bisection(
             a, fa = x, fx
 
     raise RuntimeError(f"Метод бисекции не достиг точности {tol:g} за {max_iter} итераций.")
+
+
+def bisection_iterations(a: float, b: float, tol: float) -> int:
+    """Вычисляет по формуле число итераций метода бисекции для заданной точности.
+
+    После ``n`` итераций погрешность не превышает ``(b - a) / 2**n``, поэтому
+    достаточно ``n = ceil(log2((b - a) / tol))`` итераций. Это априорная оценка:
+    число итераций известно ещё до запуска метода и совпадает с тем, которое
+    делает :func:`solve_bisection` с теми же аргументами.
+
+    Args:
+        a: левый конец отрезка (порядок концов не важен).
+        b: правый конец отрезка.
+        tol: требуемая точность (положительное число).
+
+    Returns:
+        Наименьшее число итераций, гарантирующее погрешность не больше ``tol``.
+
+    Raises:
+        ValueError: если аргументы некорректны.
+    """
+    a = _finite(a, "a")
+    b = _finite(b, "b")
+    tol = _check_tolerance(tol)
+    length = abs(b - a)
+    if length <= tol:
+        return 1
+    # заведомо заниженная оценка, которую затем уточняем
+    count = max(1, math.ceil(math.log2(length) - math.log2(tol)) - 2)
+    while length / 2 ** count > tol:    # деление на степень двойки выполняется без погрешности
+        count += 1
+    return count
 
 
 def solve_newton(
