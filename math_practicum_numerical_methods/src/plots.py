@@ -9,13 +9,15 @@
 * :func:`plot_integral_approximation` — трапеции и параболы, заменяющие график;
 * :func:`plot_integration_convergence` — погрешность интегрирования
   в зависимости от числа отрезков;
-* :func:`interactive_integral`, :func:`interactive_newton` — те же картины
-  с ползунками (ipywidgets; нужны Jupyter Notebook или JupyterLab).
+* :func:`interactive_bisection`, :func:`interactive_integral`,
+  :func:`interactive_newton` — те же картины с ползунками (ipywidgets; нужны
+  Jupyter Notebook или JupyterLab).
 
-Статические функции возвращают объект ``matplotlib.figure.Figure``: в ноутбуке
-он отображается, если стоит последним выражением ячейки. Интерактивные функции
-возвращают виджет: оставьте его последним выражением ячейки или передайте
-в ``display``.
+Статические функции возвращают объект ``matplotlib.figure.Figure``. В ноутбуке
+покажите его функцией ``display`` и сразу закройте функцией ``plt.close``:
+рисунок, оставленный открытым до конца ячейки, Jupyter напечатает второй раз.
+Интерактивные функции возвращают виджет: оставьте его последним выражением
+ячейки или передайте в ``display``.
 """
 
 from __future__ import annotations
@@ -40,6 +42,7 @@ __all__ = [
     "plot_convergence",
     "plot_integral_approximation",
     "plot_integration_convergence",
+    "interactive_bisection",
     "interactive_integral",
     "interactive_newton",
 ]
@@ -426,6 +429,51 @@ def _live(controls, draw):
         control.observe(redraw, names="value")
     redraw()
     return VBox([HBox(controls), output])
+
+
+def _bisection_message(f, a, b, steps):
+    """Строка с итогом первых ``steps`` шагов бисекции: отрезок, приближение и гарантия точности."""
+    rows = _trace(solve_bisection, (f, a, b), steps, (RuntimeError,))
+    if not rows:
+        return "Корень совпал с концом отрезка — итераций не потребовалось."
+    last = rows[-1]
+    return (
+        f"Шаг {last['k']}: отрезок [{last['a']:.6f}; {last['b']:.6f}] длиной "
+        f"{last['b'] - last['a']:.2e}; приближение x = {last['x']:.6f}, "
+        f"гарантированная погрешность не больше {last['err_est']:.2e}."
+    )
+
+
+def interactive_bisection(f, a, b, n_max=10):
+    """Интерактивная версия :func:`plot_bisection_steps`.
+
+    Число шагов выбирается ползунком; рисунок и пояснение обновляются сразу.
+    Видно главное свойство метода: какой бы ни была функция, каждая итерация
+    вдвое укорачивает отрезок, а с ним и гарантированную погрешность.
+
+    Args:
+        f: функция одного аргумента.
+        a, b: концы исходного отрезка (порядок не важен).
+        n_max: наибольшее доступное число шагов.
+
+    Returns:
+        Виджет ``ipywidgets.VBox``; оставьте его последним выражением ячейки.
+
+    Raises:
+        ValueError: если на концах отрезка нет смены знака, корень совпал
+            с концом отрезка или ``n_max`` не натуральное число.
+    """
+    if not isinstance(n_max, (int, np.integer)) or n_max < 1:
+        raise ValueError(f"Число шагов должно быть натуральным числом, получено {n_max!r}.")
+    steps_slider = IntSlider(value=2, min=1, max=n_max, description="Число шагов",
+                             style=_WIDGET_STYLE, layout=_WIDGET_LAYOUT, continuous_update=False)
+
+    def draw():
+        steps = steps_slider.value
+        _show_in_widget(plot_bisection_steps(f, a, b, max_steps=steps))
+        print(_bisection_message(f, a, b, steps))
+
+    return _live([steps_slider], draw)
 
 
 def _integral_message(f, a, b, n, method, exact):

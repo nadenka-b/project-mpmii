@@ -212,6 +212,21 @@ class TestInteractivePlots:
         assert "Сошёлся за" in outcome and "x ≈ -1.76929" in outcome
         assert "Производная" in plots._newton_outcome(lambda x: x * x - 2, lambda x: 2 * x, 0.0)
 
+    def test_bisection_messages_match_iterations(self):
+        square = lambda x: x * x - 2  # noqa: E731    # корень на [1; 2]
+        # шаг 3 делит отрезок [1.25; 1.5]: середина 1.375, гарантия точности — половина его длины
+        assert plots._bisection_message(square, 1, 2, 3) == (
+            "Шаг 3: отрезок [1.250000; 1.500000] длиной 2.50e-01; приближение x = 1.375000, "
+            "гарантированная погрешность не больше 1.25e-01."
+        )
+        assert plots._bisection_message(square, 2, 1, 1).endswith("длиной 1.00e+00; приближение "
+                                                                  "x = 1.500000, гарантированная "
+                                                                  "погрешность не больше 5.00e-01.")
+        endpoint = plots._bisection_message(lambda x: x - 1, 1, 2, 3)   # корень — конец отрезка
+        assert endpoint == "Корень совпал с концом отрезка — итераций не потребовалось."
+        with pytest.raises(ValueError, match="одного знака"):        # метод неприменим — это не «ноль шагов»
+            plots._bisection_message(lambda x: x * x + 1, -1, 1, 3)
+
     def test_integral_widget_rebuilds_picture_on_changes(self):
         widget = plots.interactive_integral(math.exp, 0, 1, n_max=10, exact=math.e - 1)
         assert isinstance(widget, VBox)
@@ -237,3 +252,43 @@ class TestInteractivePlots:
         x_slider.value = -1.5
         steps_slider.value = 2
         assert plt.get_fignums() == []
+
+    def test_bisection_widget_rebuilds_picture_on_changes(self, monkeypatch):
+        requested, explained = [], []
+
+        def fake_plot(f, a, b, max_steps=6):         # запоминает, сколько шагов попросил виджет
+            requested.append(max_steps)
+            return plt.figure()
+
+        def fake_message(f, a, b, steps):
+            explained.append(steps)
+            return ""
+
+        monkeypatch.setattr(plots, "plot_bisection_steps", fake_plot)
+        monkeypatch.setattr(plots, "_bisection_message", fake_message)
+        widget = plots.interactive_bisection(cubic, 1, 2, n_max=6)
+        (steps_slider,) = widget.children[0].children
+        assert isinstance(steps_slider, IntSlider)
+        assert (steps_slider.min, steps_slider.max, steps_slider.value) == (1, 6, 2)
+        assert requested == [2] and explained == [2]   # картинка и пояснение построены сразу
+        assert plt.get_fignums() == []                 # показанный график сразу закрывается
+
+        steps_slider.value = 6
+        assert requested == [2, 6] and explained == [2, 6]   # после движения ползунка — перестроены
+        assert plt.get_fignums() == []                 # и не накапливаются
+
+        (only_step,) = plots.interactive_bisection(cubic, 1, 2, n_max=1).children[0].children
+        assert (only_step.min, only_step.max, only_step.value) == (1, 1, 1)
+
+    @pytest.mark.parametrize(
+        "function, a, b, n_max, message",
+        [
+            (lambda x: x * x + 1, -1, 1, 5, "одного знака"),      # нет смены знака
+            (lambda x: x - 1, 1, 2, 5, "ни одной итерации"),      # корень — конец отрезка
+            (cubic, 1, 2, 0, "натуральным"),                     # недопустимое число шагов
+            (cubic, 1, 2, 2.5, "натуральным"),
+        ],
+    )
+    def test_bisection_widget_rejects_bad_input(self, function, a, b, n_max, message):
+        with pytest.raises(ValueError, match=message):
+            plots.interactive_bisection(function, a, b, n_max=n_max)

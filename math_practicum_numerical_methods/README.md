@@ -14,10 +14,16 @@
 (1–2 курс, направления «Прикладная математика и информатика»,
 «Информатика и вычислительная техника»); модуль также подходит для курсов ДПО.
 
+**Состав:** учебный ноутбук `practicum.ipynb` — краткая теория, четыре примера
+с графиками и интерактивными виджетами, семь заданий с автоматической проверкой
+по номеру варианта и мини-исследование; методы, генератор заданий
+и визуализации в `src/`; теория и методические пояснения в `docs/`.
+
 ## Структура проекта
 
 ```
 math_practicum_numerical_methods/
+├── practicum.ipynb      # учебный ноутбук — главный файл модуля
 ├── README.md            # этот файл
 ├── requirements.txt     # зависимости
 ├── pytest.ini           # настройки pytest
@@ -32,19 +38,30 @@ math_practicum_numerical_methods/
 │   └── plots.py         # статические графики и интерактивные виджеты
 └── tests/
     ├── test_basic.py    # тесты методов, генератора и проверки ответов
-    └── test_plots.py    # тесты визуализаций
+    ├── test_plots.py    # тесты визуализаций
+    └── test_notebook.py # проверки учебного ноутбука
 ```
-
-Модуль находится в разработке: учебный ноутбук `practicum.ipynb`
-добавляется по мере готовности.
 
 ## Установка
 
-Нужен Python 3.10 или новее (проверено на Python 3.12 и 3.13).
+Нужен Python 3.10 или новее (проверено на Python 3.12 и 3.13). В папке
+`math_practicum_numerical_methods` выполните:
 
 ```
 pip install -r requirements.txt
 ```
+
+## Запуск ноутбука
+
+Из той же папки запустите Jupyter:
+
+```
+jupyter notebook practicum.ipynb
+```
+
+Выберите меню Kernel → Restart Kernel and Run All Cells… и подтвердите
+перезапуск ядра: все ячейки выполнятся сверху вниз за несколько секунд.
+Интерактивные графики рассчитаны на Jupyter Notebook 7 или JupyterLab 4.
 
 ## Запуск тестов
 
@@ -53,6 +70,10 @@ pip install -r requirements.txt
 ```
 pytest tests/
 ```
+
+Тесты проверяют методы, генератор заданий, графики и сам ноутбук: сохранённый
+файл должен содержать выводы всех ячеек, а при запуске в только что
+запущенном ядре ноутбук должен выполняться сверху вниз без ошибок.
 
 ## Документация
 
@@ -88,15 +109,19 @@ print(feedback(1.3247, task))    # комментарий к ответу сту
 
 ## Визуализация
 
-Функции `src/plots.py` возвращают объект `Figure`; в ноутбуке он отображается,
-если стоит последним выражением ячейки. Перед использованием выполните
-магическую команду `%matplotlib inline`.
+Перед использованием выполните в ноутбуке магическую команду `%matplotlib inline`.
+Функции `src/plots.py` возвращают объект `Figure`. Покажите его функцией
+`display` и сразу закройте: рисунок, оставленный открытым до конца ячейки,
+Jupyter напечатает второй раз.
 
 ```python
 import math
 
+import matplotlib.pyplot as plt
+from IPython.display import display
+
 from src.algorithms import solve_bisection, solve_newton
-from src.plots import interactive_integral, plot_convergence
+from src.plots import plot_convergence
 
 def f(x):                                          # уравнение f(x) = 0
     return x ** 3 - x - 2
@@ -109,14 +134,23 @@ def df(x):                                         # его производна
 history_bisection, history_newton = [], []
 root = solve_newton(f, df, 1.0, tol=1e-8, history=history_newton)
 solve_bisection(f, 1, 2, tol=1e-8, history=history_bisection)
-plot_convergence({"Метод бисекции": history_bisection, "Метод Ньютона": history_newton}, root)
+figure = plot_convergence(
+    {"Метод бисекции": history_bisection, "Метод Ньютона": history_newton}, root
+)
+display(figure)
+plt.close(figure)                                  # иначе Jupyter покажет рисунок ещё раз
 ```
 
-Интерактивные функции `interactive_integral` и `interactive_newton` возвращают
-виджет `ipywidgets`: число отрезков, формулу интегрирования или начальное
-приближение выбирают ползунками, график обновляется сразу. Оставьте вызов
+Интерактивные функции `interactive_bisection`, `interactive_integral`
+и `interactive_newton` возвращают виджет `ipywidgets`: ползунками и кнопками
+задают число шагов бисекции, число отрезков и формулу интегрирования, начальное
+приближение метода Ньютона — рисунок обновляется сразу. Оставьте вызов
 последним выражением ячейки.
 
 ```python
+import math
+
+from src.plots import interactive_integral
+
 interactive_integral(math.exp, 0, 1, n_max=40, exact=math.e - 1)
 ```
