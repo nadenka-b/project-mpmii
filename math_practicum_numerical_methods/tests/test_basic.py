@@ -277,6 +277,21 @@ class TestTaskGenerator:
             assert task["answer"] == pytest.approx(optimize.brentq(f, p["a"], p["b"]), abs=1e-12)
             assert p["a"] < task["answer"] < p["b"]
 
+    @pytest.mark.parametrize("task_type", ["root_bisection", "root_newton"])
+    def test_root_task_says_how_many_decimals_to_write(self, task_type):
+        # Студент, округливший ответ до числа знаков, указанного в условии, должен пройти проверку.
+        for seed in range(30):
+            task = generate_task(seed, task_type)
+            decimals = task["params"]["decimals"]
+            assert f"не меньше чем с {decimals} знаками после запятой" in task["condition"]
+            assert check_answer(f"{task['answer']:.{decimals}f}", task["answer"], task["tol"])
+
+    @pytest.mark.parametrize(
+        "eps, decimals", [(0.1, 2), (0.05, 3), (0.001, 4), (1e-4, 5), (1e-6, 7), (1e-8, 9)]
+    )
+    def test_answer_decimals_is_one_more_than_in_eps(self, eps, decimals):
+        assert tasks._answer_decimals(eps) == decimals
+
     def test_iteration_count_matches_actual_iterations(self):
         for seed in range(20):
             task = generate_task(seed, "bisection_iterations")
@@ -301,22 +316,53 @@ class TestTaskGenerator:
             value = formula[task_type](f, p["a"], p["b"], p["n"])
             assert check_answer(value, task["answer"], task["tol"])
 
+    @pytest.mark.parametrize("round_nodes", [False, True], ids=["exact nodes", "nodes rounded"])
     @pytest.mark.parametrize("task_type", ["integral_trapezoid", "integral_simpson"])
-    def test_hand_computation_with_rounding_passes(self, task_type):
+    def test_hand_computation_with_rounding_passes(self, task_type, round_nodes):
         # Ручной счёт по таблице значений, округлённой до четырёх знаков, с итогом
         # до трёх знаков должен засчитываться — допуск задачи это предусматривает.
-        for seed in range(10):
+        # Во втором случае студент округляет до четырёх знаков и сами узлы.
+        for seed in range(15):
             task = generate_task(seed, task_type)
             p = task["params"]
             f = _as_function(p["polynomial"])
             a, b, n = p["a"], p["b"], p["n"]
             h = (b - a) / n
-            y = [round(float(f(a + i * h)), 4) for i in range(n + 1)]
+            nodes = [a + i * h for i in range(n + 1)]
+            if round_nodes:
+                nodes = [round(x, 4) for x in nodes]
+            y = [round(float(f(x)), 4) for x in nodes]
             if task_type == "integral_trapezoid":
                 value = h / 2 * (y[0] + y[-1] + 2 * sum(y[1:-1]))
             else:
                 value = h / 3 * (y[0] + y[-1] + 4 * sum(y[1:-1:2]) + 2 * sum(y[2:-1:2]))
             assert check_answer(round(value, 3), task["answer"], task["tol"])
+
+    @pytest.mark.parametrize("task_type", ["integral_trapezoid", "integral_simpson"])
+    def test_exact_integral_is_not_accepted_instead_of_the_formula(self, task_type):
+        # Первообразная не заменяет расчёт по формуле: точный интеграл не засчитывается как ответ.
+        for seed in range(40):
+            task = generate_task(seed, task_type)
+            p = task["params"]
+            exact = float(sp.integrate(p["polynomial"], (tasks.X, p["a"], p["b"])))
+            assert abs(task["answer"] - exact) > 2 * task["tol"]
+            assert not check_answer(f"{exact:.3f}", task["answer"], task["tol"])
+
+    def test_integral_nodes_are_short_decimals(self):
+        # Узлы вроде 0.375 удобно считать вручную; бесконечные дроби вроде 1/6 не возникают.
+        for task_type in ("integral_trapezoid", "integral_simpson"):
+            for seed in range(40):
+                p = generate_task(seed, task_type)["params"]
+                step = (p["b"] - p["a"]) / p["n"]
+                for i in range(p["n"] + 1):
+                    node = p["a"] + i * step
+                    assert abs(node - round(node, 3)) < 1e-9
+
+    def test_simpson_task_uses_a_quartic_polynomial(self):
+        # На кубических многочленах формула Симпсона точна, и задача теряет смысл.
+        for seed in range(20):
+            polynomial = generate_task(seed, "integral_simpson")["params"]["polynomial"]
+            assert sp.degree(polynomial) == 4
 
     def test_newton_formula_answer_is_the_newton_function(self):
         for seed in range(10):
@@ -382,6 +428,14 @@ class TestCheckAnswer:
     def test_comma_is_accepted_as_decimal_separator(self):
         assert check_answer("1,3247", 1.32472, tol=1e-3)
 
+    @pytest.mark.parametrize("answer", ["−1.3247", "−1,3247"])
+    def test_typographic_minus_is_accepted_as_number(self, answer):
+        # минус «−» получается, если скопировать число из формулы в ноутбуке
+        assert check_answer(answer, -1.32472, tol=1e-3)
+
+    def test_typographic_minus_is_accepted_in_formula(self):
+        assert check_answer("x − (x^3 − 2x − 5)/(3x^2 − 2)", NEWTON_G)
+
     @pytest.mark.parametrize("wrong", ["abc", "", None, [1.5], True, "nan", "inf", float("nan")])
     def test_non_numeric_answer_is_wrong_but_not_an_error(self, wrong):
         assert not check_answer(wrong, 1.5)
@@ -415,6 +469,10 @@ class TestCheckAnswer:
             "x - (x**3 - 2*x - 5)/(3*x**2 + 2)",       # ошибка в производной
             "x - (x**3 - 2*x - 5)/(",                  # выражение не разбирается
             "2",
+            "x, y",                                     # несколько выражений через запятую
+            "(x, 1)",
+            "[1, 2]",
+            "'abc'",                                    # текстовая константа — не формула
         ],
     )
     def test_symbolic_answer_rejects_wrong_expressions(self, wrong):
@@ -446,4 +504,19 @@ class TestFeedback:
         assert "числом" in feedback("корень", task)                              # ответ не число
         assert "номер варианта" in feedback("9", generate_task(0, "theory"))
         assert "разобрать" in feedback("x - (", generate_task(0, "newton_formula"))
+        assert "разобрать" in feedback("x, y", generate_task(0, "newton_formula"))
         assert "производную" in feedback("x", generate_task(0, "newton_formula"))
+
+    def test_formula_with_wrong_variable_is_explained(self):
+        task = generate_task(0, "newton_formula")
+        message = feedback(str(task["answer"]).replace("x", "t"), task)
+        assert "переменную x" in message
+        assert "производную" not in message
+
+    def test_number_with_comma_without_quotes_is_explained(self):
+        # В ноутбуке ответ вписывают в код: выражение 3,7785 без кавычек — это кортеж.
+        task = generate_task(0, "root_bisection")
+        message = feedback((3, 7785), task)
+        assert "кавычках" in message
+        assert not check_answer((3, 7785), task["answer"], task["tol"])
+        assert "числом" in feedback([1.5, 2], task)             # список чисел — не такая запись

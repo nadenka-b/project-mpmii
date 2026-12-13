@@ -52,6 +52,7 @@ X = sp.Symbol("x")
 
 _MAX_ATTEMPTS = 500        # сколько случайных наборов параметров проверяем, прежде чем отказаться
 _INTEGRAL_TOL = 0.001      # допуск в задачах на вычисление интеграла: три знака после запятой
+_N_SPLITS = (4, 8, 10)     # числа отрезков в задачах на интеграл: узлы — короткие десятичные дроби
 
 # Точности в задачах: значение и его запись для условия.
 _EPS_BISECTION = (0.1, 0.05, 0.01, 0.005, 0.001)
@@ -71,12 +72,16 @@ _HINT_ITERATIONS = (
     r"Найдите наименьшее $n$, при котором эта величина не превышает $\varepsilon$."
 )
 
-# Формулы численного интегрирования: название для условия, обозначение, функция из src.algorithms.
+# Формулы численного интегрирования: название для условия, обозначение, функция из src.algorithms
+# и степени многочленов. Для формулы трапеций хватает второй и третьей степени, а для формулы
+# Симпсона нужна четвёртая: на кубических многочленах формула точна, и точное значение интеграла
+# нельзя было бы отличить от расчёта по формуле.
 _INTEGRAL_METHODS = {
     "trapezoid": {
         "name": "трапеций",
         "letter": "T",
         "formula": integrate_trapezoid,
+        "degrees": (2, 3),
         "hint": (
             r"$T_n = \dfrac{h}{2}\left(y_0 + y_n + 2\,(y_1 + \dots + y_{n-1})\right)$, "
             r"где $h = \dfrac{b - a}{n}$, $y_i = f(x_i)$."
@@ -86,6 +91,7 @@ _INTEGRAL_METHODS = {
         "name": "Симпсона",
         "letter": "S",
         "formula": integrate_simpson,
+        "degrees": (4,),
         "hint": (
             r"$S_n = \dfrac{h}{3}\left(y_0 + y_n + 4\,(y_1 + y_3 + \dots + y_{n-1}) "
             r"+ 2\,(y_2 + y_4 + \dots + y_{n-2})\right)$, "
@@ -287,8 +293,12 @@ _THEORY_QUESTIONS = [
 
 
 def _random_polynomial(rng, degree):
-    """Многочлен степени 2 или 3 со старшим коэффициентом 1 и целыми коэффициентами."""
-    spans = {2: ((-6, 6), (-8, 8)), 3: ((-3, 3), (-5, 5), (-5, 5))}
+    """Многочлен степени от 2 до 4 со старшим коэффициентом 1 и целыми коэффициентами."""
+    spans = {
+        2: ((-6, 6), (-8, 8)),
+        3: ((-3, 3), (-5, 5), (-5, 5)),
+        4: ((-3, 3), (-4, 4), (-5, 5), (-5, 5)),
+    }
     coefficients = [1] + [int(rng.integers(low, high + 1)) for low, high in spans[degree]]
     return sp.Poly(coefficients, X).as_expr()
 
@@ -333,6 +343,17 @@ def _newton_result(f, df, x0, eps):
         return None
 
 
+def _answer_decimals(eps):
+    """Сколько знаков после запятой оставить в ответе: на один больше, чем в точности ``eps``.
+
+    При таком округлении ответ, найденный с точностью ``eps``, укладывается в допуск ``2 * eps``.
+    """
+    decimals = 1
+    while decimals < 15 and round(eps, decimals) != eps:
+        decimals += 1
+    return decimals + 1
+
+
 def _make_task(task_type, condition, answer, hint, solution, tol=0.0, **params):
     """Собирает словарь задания в едином формате."""
     return {
@@ -357,16 +378,17 @@ def _generate_root_bisection(rng):
         f = sp.lambdify(X, polynomial, "numpy")
         reference = float(optimize.brentq(f, a, b, xtol=1e-14))
         eps = _EPS_BISECTION[int(rng.integers(len(_EPS_BISECTION)))]
+        decimals = _answer_decimals(eps)
         condition = (
             f"Найдите корень уравнения ${sp.latex(polynomial)} = 0$ на отрезке $[{a};\\ {b}]$ "
             f"методом бисекции с точностью $\\varepsilon = {eps:g}$ (метод останавливается, когда "
-            "половина длины текущего отрезка не превышает $\\varepsilon$). "
-            "В ответ запишите найденное приближение корня."
+            "половина длины текущего отрезка не превышает $\\varepsilon$). В ответ запишите "
+            f"найденное приближение корня не меньше чем с {decimals} знаками после запятой."
         )
-        solution = f"Метод бисекции даёт $x \\approx {reference:.6f}$."
+        solution = f"Метод бисекции даёт $x \\approx {reference:.{decimals}f}$."
         return _make_task(
             "root_bisection", condition, reference, _HINT_BISECTION, solution, tol=2 * eps,
-            polynomial=polynomial, a=a, b=b, eps=eps,
+            polynomial=polynomial, a=a, b=b, eps=eps, decimals=decimals,
         )
     raise RuntimeError("Не удалось подобрать уравнение для задачи на метод бисекции.")
 
@@ -389,16 +411,18 @@ def _generate_root_newton(rng):
                 break
         else:
             continue
+        decimals = _answer_decimals(eps)
         condition = (
             f"Найдите корень уравнения ${sp.latex(polynomial)} = 0$ на отрезке $[{a};\\ {b}]$ "
             f"методом Ньютона, взяв $x_0 = {x0}$ и критерий останова "
             f"$|x_{{k+1}} - x_k| < \\varepsilon$, где $\\varepsilon = {eps_latex}$. "
-            "В ответ запишите найденное приближение корня."
+            "В ответ запишите найденное приближение корня не меньше чем "
+            f"с {decimals} знаками после запятой."
         )
-        solution = f"Метод Ньютона даёт $x \\approx {reference:.8f}$."
+        solution = f"Метод Ньютона даёт $x \\approx {reference:.{decimals}f}$."
         return _make_task(
             "root_newton", condition, reference, _HINT_NEWTON, solution, tol=2 * eps,
-            polynomial=polynomial, a=a, b=b, x0=x0, eps=eps,
+            polynomial=polynomial, a=a, b=b, x0=x0, eps=eps, decimals=decimals,
         )
     raise RuntimeError("Не удалось подобрать уравнение для задачи на метод Ньютона.")
 
@@ -431,27 +455,37 @@ def _generate_bisection_iterations(rng):
 
 
 def _generate_integral(rng, method):
-    """Задача: вычислить интеграл по формуле трапеций или Симпсона с заданным числом отрезков."""
+    """Задача: вычислить интеграл по формуле трапеций или Симпсона с заданным числом отрезков.
+
+    Вариант отбрасывается, если значение формулы почти совпадает с точным интегралом:
+    тогда вычисление первообразной проходило бы проверку вместо расчёта по формуле.
+    """
     spec = _INTEGRAL_METHODS[method]
-    polynomial = _random_polynomial(rng, degree=int(rng.integers(2, 4)))
-    a = int(rng.integers(-3, 3))
-    b = a + int(rng.integers(1, 4))
-    n = int(rng.choice([4, 6, 8, 10]))
-    f = sp.lambdify(X, polynomial, "numpy")
-    value = float(spec["formula"](f, a, b, n))
-    exact = float(sp.integrate(polynomial, (X, a, b)))
-    condition = (
-        f"Вычислите интеграл $\\int_{{{a}}}^{{{b}}} \\left({sp.latex(polynomial)}\\right) dx$ "
-        f"по формуле {spec['name']} при $n = {n}$. Значения функции в узлах округляйте "
-        "до четырёх знаков после запятой, ответ запишите с тремя знаками после запятой."
-    )
-    solution = (
-        f"${spec['letter']}_{{{n}}} = {value:.3f}$. Точное значение интеграла равно "
-        f"${exact:.3f}$, погрешность формулы — ${abs(value - exact):.3f}$."
-    )
-    return _make_task(
-        f"integral_{method}", condition, value, spec["hint"], solution, tol=_INTEGRAL_TOL,
-        polynomial=polynomial, a=a, b=b, n=n,
+    for _ in range(_MAX_ATTEMPTS):
+        polynomial = _random_polynomial(rng, degree=int(rng.choice(spec["degrees"])))
+        a = int(rng.integers(-3, 3))
+        b = a + int(rng.integers(1, 4))
+        n = int(rng.choice(_N_SPLITS))
+        f = sp.lambdify(X, polynomial, "numpy")
+        value = float(spec["formula"](f, a, b, n))
+        exact = float(sp.integrate(polynomial, (X, a, b)))
+        if abs(value - exact) <= 2 * _INTEGRAL_TOL:
+            continue
+        condition = (
+            f"Вычислите интеграл $\\int_{{{a}}}^{{{b}}} \\left({sp.latex(polynomial)}\\right) dx$ "
+            f"по формуле {spec['name']} при $n = {n}$. Значения функции в узлах округляйте "
+            "до четырёх знаков после запятой, ответ запишите с тремя знаками после запятой."
+        )
+        solution = (
+            f"${spec['letter']}_{{{n}}} = {value:.3f}$. Точное значение интеграла равно "
+            f"${exact:.3f}$, погрешность формулы — ${abs(value - exact):.3f}$."
+        )
+        return _make_task(
+            f"integral_{method}", condition, value, spec["hint"], solution, tol=_INTEGRAL_TOL,
+            polynomial=polynomial, a=a, b=b, n=n,
+        )
+    raise RuntimeError(
+        f"Не удалось составить задачу на вычисление интеграла по формуле {spec['name']}."
     )
 
 
@@ -575,7 +609,7 @@ def generate_variants(n: int, seed: int, task_type: str = "root_bisection") -> l
 def _to_float(value):
     """Возвращает ответ как число либо ``None``, если ответ числом не является.
 
-    Кроме ``int`` и ``float`` понимает строки (``"1.3247"``, ``"1,3247"``)
+    Кроме ``int`` и ``float`` понимает строки (``"1.3247"``, ``"1,3247"``, ``"−1.3247"``)
     и числа SymPy.
     """
     if isinstance(value, bool):
@@ -591,7 +625,9 @@ def _to_float(value):
         return float(value)
     if isinstance(value, str):
         try:
-            return float(value.strip().replace(",", "."))
+            # запятая как разделитель дробной части и типографский минус (−), например
+            # скопированный из формулы в ноутбуке
+            return float(value.strip().replace(",", ".").replace("\u2212", "-"))
         except ValueError:
             return None
     return None
@@ -608,13 +644,16 @@ def _parse_expression(user_answer):
     """Переводит строку в выражение SymPy; при любой ошибке возвращает ``None``.
 
     Допускаются записи студентов: ``x^3`` вместо ``x**3``, опущенный знак
-    умножения (``2x``), латинская ``x``, набранная как русская «х».
+    умножения (``2x``), латинская ``x``, набранная как русская «х», типографский
+    минус «−» вместо дефиса.
     """
     try:
-        text = str(user_answer).replace("х", "x")
-        return parse_expr(text, transformations=_INPUT_TRANSFORMATIONS)
+        text = str(user_answer).replace("х", "x").replace("\u2212", "-")
+        expression = parse_expr(text, transformations=_INPUT_TRANSFORMATIONS)
     except Exception:      # ответ студента может быть каким угодно — проверка не должна падать
         return None
+    # несколько выражений через запятую («x, y») разбираются в кортеж — это не формула
+    return expression if isinstance(expression, sp.Basic) else None
 
 
 def _symbolically_equal(candidate, reference):
@@ -629,6 +668,15 @@ def _symbolically_equal(candidate, reference):
 def _choice_key(value):
     """Нормализует номер варианта: убирает пробелы и знаки препинания."""
     return re.sub(r"[\s.)]", "", str(value))
+
+
+def _looks_like_comma_decimal(value):
+    """Узнаёт запись ``3,7785`` без кавычек: в Python это кортеж из целых чисел."""
+    return (
+        isinstance(value, (tuple, list))
+        and 2 <= len(value) <= 4
+        and all(isinstance(item, int) and not isinstance(item, bool) for item in value)
+    )
 
 
 def check_answer(user_answer, correct_answer, tol: float = 1e-6) -> bool:
@@ -688,12 +736,20 @@ def feedback(user_answer, task: dict) -> str:
         count = len(task["params"]["options"])
         return f"Неверно. В ответе должен быть номер варианта — целое число от 1 до {count}."
     if isinstance(answer, sp.Basic) and answer.free_symbols:
-        if _parse_expression(user_answer) is None:
+        candidate = _parse_expression(user_answer)
+        if candidate is None:
             return (
                 "Неверно: не удалось разобрать выражение. Используйте переменную x, степень "
                 "записывайте как x**3 или x^3, умножение — как 2*x или 2x."
             )
+        if candidate.free_symbols != {X}:
+            return "Неверно: функция g(x) должна быть записана только через переменную x."
         return "Неверно: функция не совпадает с формулой метода Ньютона. Проверьте производную."
+    if _looks_like_comma_decimal(user_answer):
+        return (
+            "Неверно: без кавычек запятая превращает число в кортеж. Запишите ответ "
+            'строкой в кавычках — "3,7785" — или с точкой: 3.7785.'
+        )
     if _to_float(user_answer) is None:
         return "Неверно: ответ должен быть числом, например 1.3247."
     if tol > 0 and abs(_to_float(user_answer) - float(answer)) <= 10 * tol:
