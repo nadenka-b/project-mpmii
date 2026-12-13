@@ -168,6 +168,34 @@ class TestNewton:
             solve_newton(f, df, x0=0.0, max_iter=20, history=history)
         assert [row["x"] for row in history[:5]] == [0.0, 1.0, 0.0, 1.0, 0.0]
 
+    def test_overflow_inside_iterations_is_reported_as_divergence(self):
+        # e^x - 1000: из далёкого начала x0 = -8 метод прыгает в точку x ≈ 2972,
+        # где exp(x) переполняется; наружу должно выходить сообщение метода, а не OverflowError
+        f = lambda x: math.exp(x) - 1000
+        with pytest.raises(RuntimeError, match="разошёлся"):
+            solve_newton(f, math.exp, x0=-8.0)
+
+    def test_leaving_the_domain_is_reported_as_divergence(self):
+        # sqrt(1 - x^2): из x0 = 0.5 первый шаг выводит в точку x = 2 за область определения
+        f = lambda x: math.sqrt(1 - x * x)
+        df = lambda x: -x / math.sqrt(1 - x * x)
+        with pytest.raises(RuntimeError, match="разошёлся"):
+            solve_newton(f, df, x0=0.5)
+
+    def test_undefined_derivative_stops_the_method(self):
+        # sqrt(x) - 0.5: из x0 = 1 метод попадает точно в x = 0, где производная бесконечна
+        f = lambda x: math.sqrt(x) - 0.5
+        df = lambda x: 1 / (2 * math.sqrt(x))
+        with pytest.raises(ValueError, match="производная"):
+            solve_newton(f, df, x0=1.0)
+
+    def test_error_at_the_start_point_is_not_hidden(self):
+        # ошибка в самой начальной точке — ошибка аргументов: тип исключения сохраняется
+        with pytest.raises(OverflowError):
+            solve_newton(math.exp, math.exp, x0=2000.0)
+        with pytest.raises(ValueError):
+            solve_newton(math.log, lambda x: 1 / x, x0=-1.0)
+
 
 class TestTrapezoid:
     def test_exact_for_linear_function(self):

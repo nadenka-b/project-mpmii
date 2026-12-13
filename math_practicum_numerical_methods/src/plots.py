@@ -356,7 +356,8 @@ def plot_integral_approximation(f, a, b, n, method="trapezoid", n_points=500):
     ax.plot(x, y, color="crimson", linewidth=2, label="$y = f(x)$")
     ax.plot(nodes, values, "o", color="black", markersize=4, label="узлы $x_i$")
     ax.axhline(0, color="black", linewidth=1)
-    _decorate(ax, f"{name.capitalize()} при $n = {n}$: ${letter}_{{{n}}} = {value:.6f}$",
+    # name[0].upper(), а не capitalize(): иначе имя собственное превратится в «симпсона»
+    _decorate(ax, f"{name[0].upper()}{name[1:]} при $n = {n}$: ${letter}_{{{n}}} = {value:.6f}$",
               ylabel="$y$")
     ax.set_xlim(left, right)
     return fig
@@ -522,7 +523,7 @@ def _newton_outcome(f, df, x0):
     try:
         root = solve_newton(f, df, x0, history=history)
     except ValueError:
-        return "Производная обратилась в ноль — метод Ньютона остановлен."
+        return "Производная обратилась в ноль или не определена — метод Ньютона остановлен."
     except RuntimeError as error:
         return f"Метод не сошёлся: {error}"
     steps = len(history) - 1

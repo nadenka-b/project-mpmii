@@ -115,6 +115,12 @@ class TestStaticPlots:
         fig = plots.plot_bisection_steps(cubic, 1, 2, max_steps=steps)
         assert words in fig.axes[0].get_title()
 
+    @pytest.mark.parametrize("method, name", [("trapezoid", "трапеций"), ("simpson", "Симпсона")])
+    def test_integral_title_keeps_the_method_name(self, method, name):
+        # имя собственное не должно превращаться в «симпсона» из-за capitalize()
+        fig = plots.plot_integral_approximation(math.exp, 0, 1, n=4, method=method)
+        assert fig.axes[0].get_title().startswith(f"Метод {name} при $n = 4$")
+
     def test_bisection_picture_requires_applicable_data(self):
         with pytest.raises(ValueError, match="одного знака"):
             plots.plot_bisection_steps(lambda x: x * x + 1, -1, 1)      # нет смены знака
@@ -211,6 +217,10 @@ class TestInteractivePlots:
         outcome = plots._newton_outcome(cycling, cycling_derivative, -1.5)
         assert "Сошёлся за" in outcome and "x ≈ -1.76929" in outcome
         assert "Производная" in plots._newton_outcome(lambda x: x * x - 2, lambda x: 2 * x, 0.0)
+        # производную нельзя вычислить в точке, куда пришёл метод, — сообщение то же
+        root_of = lambda x: math.sqrt(x) - 0.5
+        outcome = plots._newton_outcome(root_of, lambda x: 1 / (2 * math.sqrt(x)), 1.0)
+        assert "Производная" in outcome and "не определена" in outcome
 
     def test_bisection_messages_match_iterations(self):
         square = lambda x: x * x - 2  # noqa: E731    # корень на [1; 2]

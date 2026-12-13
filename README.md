@@ -41,6 +41,8 @@ jupyter notebook practicum.ipynb
   структура, установка, запуск, работа с генератором заданий;
 * [report.pdf](math_practicum_numerical_methods/docs/report.pdf) — пояснительная
   записка к проекту;
+* [presentation.pdf](math_practicum_numerical_methods/docs/presentation.pdf) —
+  презентация для защиты (12 слайдов);
 * [teacher_guide.md](math_practicum_numerical_methods/docs/teacher_guide.md) —
   методические пояснения для преподавателя.
 

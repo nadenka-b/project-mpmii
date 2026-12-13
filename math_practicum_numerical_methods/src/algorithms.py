@@ -181,20 +181,28 @@ def solve_newton(
         Приближение к корню с точностью ``tol``.
 
     Raises:
-        ValueError: если производная обратилась в ноль или аргументы некорректны.
-        RuntimeError: если метод разошёлся или за ``max_iter`` итераций точность
-            не достигнута.
+        ValueError: если производная обратилась в ноль или не может быть вычислена
+            в очередном приближении, либо аргументы некорректны.
+        RuntimeError: если метод разошёлся (в том числе ушёл туда, где функция
+            не вычисляется) или за ``max_iter`` итераций точность не достигнута.
     """
     x = _finite(x0, "x0")
     tol = _check_tolerance(tol)
+    fx = f(x)                    # ошибка в начальной точке — ошибка аргументов, а не расхождения
     if history is not None:
-        history.append({"k": 0, "x": x, "f": f(x), "err_est": math.nan})
+        history.append({"k": 0, "x": x, "f": fx, "err_est": math.nan})
 
     for k in range(1, max_iter + 1):
-        fx = f(x)
         if fx == 0:
             return x                # приближение совпало с корнем точно
-        dfx = df(x)
+        try:
+            dfx = df(x)
+        except (ArithmeticError, ValueError) as error:
+            # деление на ноль, переполнение или выход из области определения
+            raise ValueError(
+                "Метод Ньютона остановлен: производная не определена "
+                f"в точке x = {x:g} ({error}). Выберите другое начальное приближение."
+            ) from error
         if dfx == 0:
             raise ValueError(
                 "Метод Ньютона остановлен: производная обращается в ноль "
@@ -206,8 +214,17 @@ def solve_newton(
                 f"Метод Ньютона разошёлся: на итерации {k} получено x = {x_next}."
             )
         step = abs(x_next - x)      # длина шага — практическая оценка погрешности
+        try:
+            fx = f(x_next)          # значение в новой точке понадобится на следующей итерации
+        except (ArithmeticError, ValueError) as error:
+            # метод ушёл туда, где функция не вычисляется, — это расхождение
+            raise RuntimeError(
+                "Метод Ньютона разошёлся: на итерации "
+                f"{k} не удалось вычислить значение функции в точке x = {x_next:.6g} "
+                f"({error}). Выберите другое начальное приближение."
+            ) from error
         if history is not None:
-            history.append({"k": k, "x": x_next, "f": f(x_next), "err_est": step})
+            history.append({"k": k, "x": x_next, "f": fx, "err_est": step})
         if step <= tol:
             return x_next
         x = x_next
